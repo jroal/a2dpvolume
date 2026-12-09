@@ -23,6 +23,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -31,6 +32,7 @@ import android.os.Bundle;
 import android.os.CountDownTimer;
 import android.os.Environment;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.preference.PreferenceManager;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
@@ -75,6 +77,7 @@ public class StoreLoc extends Service {
     Notification not;
     NotificationCompat.Builder mCBuilder;
     int grabLocationCount = 0;
+    private PowerManager.WakeLock wakeLock = null;
 
 
     /**
@@ -98,7 +101,14 @@ public class StoreLoc extends Service {
      * @see android.app.Service#onStartCommand(android.content.Intent, int, int)
      */
     @Override
+    @SuppressWarnings("MissingPermission")
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null) {
+            Log.w(LOG_TAG, "StoreLoc received null intent");
+            this.stopSelf();
+            return START_NOT_STICKY;
+        }
+
         try {
             preferences = PreferenceManager
                     .getDefaultSharedPreferences(application);
@@ -122,9 +132,6 @@ public class StoreLoc extends Service {
             MAX_ACC = 10;
             MAX_TIME = 15000;
             car = "My Car";
-            Toast.makeText(this, "prefs failed to load. " + e.getLocalizedMessage(),
-                    Toast.LENGTH_LONG).show();
-            e.printStackTrace();
             Log.e(LOG_TAG, "prefs failed to load " + e.getMessage());
         }
         l = null; // the most recent location
@@ -134,19 +141,21 @@ public class StoreLoc extends Service {
         String device;
         try {
             device = intent.getStringExtra("device");
-            btdConn = DB.getBTD(device);
-            if (btdConn != null)
-                car = btdConn.getDesc2();
+            if (device != null && DB != null) {
+                btdConn = DB.getBTD(device);
+                if (btdConn != null)
+                    car = btdConn.getDesc2();
+            }
         } catch (Exception e) {
-            Toast.makeText(this, "Location service failed to start. " + e.getLocalizedMessage(),
-                    Toast.LENGTH_LONG).show();
-            Log.i(LOG_TAG, "Location service failed to start: " + e.getMessage());
-            this.stopSelf();
+            Log.i(LOG_TAG, "Location service device fetch failed: " + e.getMessage());
             e.printStackTrace();
         }
         if (car == null || car.isEmpty()) car = "My Car";
 
         Log.i(LOG_TAG, "Storing location for " + car);
+        if (toasts) {
+            Toast.makeText(application, getString(R.string.storing_location) + ": " + car, Toast.LENGTH_LONG).show();
+        }
 
         // Acquire a reference to the system Location Manager
         locationManager = (LocationManager) this
@@ -157,13 +166,10 @@ public class StoreLoc extends Service {
         if ((channel_fs == null)) {
             createNotificationChannel();
         }
-        //not = null;
+
         Intent notificationIntent = new Intent(this, main.class);
         PendingIntent contentIntent = PendingIntent.getActivity(
                 this, 0, notificationIntent, PendingIntent.FLAG_IMMUTABLE);
-
-
-        notificationManagerCompat.cancelAll();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             mCBuilder = new NotificationCompat.Builder(application, A2DP_STORLOC)
@@ -176,8 +182,9 @@ public class StoreLoc extends Service {
                     .setProgress((int) MAX_TIME, 0, false)
                     .setChannelId(A2DP_STORLOC);
             not = mCBuilder.build();
-            notificationManagerCompat.notify(1, not);
-            //Toast.makeText(application, "Test off " + car + " " +not.getChannelId(), Toast.LENGTH_LONG).show();
+            try {
+                notificationManagerCompat.notify(1, not);
+            } catch (Exception ignored) {}
         } else {
             mCBuilder = new NotificationCompat.Builder(application, A2DP_STORLOC)
                     .setContentTitle(getString(R.string.storing_location))
@@ -186,10 +193,37 @@ public class StoreLoc extends Service {
                     .setContentText(car)
                     .setProgress((int) MAX_TIME, 0, false);
             not = mCBuilder.build();
-            notificationManagerCompat.notify(1, not);
+            try {
+                notificationManagerCompat.notify(1, not);
+            } catch (Exception ignored) {}
         }
 
-        this.startForeground(1, not);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                this.startForeground(1, not, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            } else {
+                this.startForeground(1, not);
+            }
+        } catch (Exception e) {
+            Log.e(LOG_TAG, "startForeground error in StoreLoc onStartCommand: " + e.getMessage());
+        }
+
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                if (wakeLock == null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "a2dp.Vol:StoreLocWakeLock");
+                }
+                if (!wakeLock.isHeld()) {
+                    wakeLock.acquire(MAX_TIME + 5000);
+                }
+            }
+        } catch (Exception e) {
+            Log.e(LOG_TAG, "Error acquiring WakeLock: " + e.getMessage());
+        }
+
+        // Grab immediate location snapshot on disconnect
+        grabGPS();
 
         // spawn the location listeners
         registerListeners();
@@ -201,24 +235,21 @@ public class StoreLoc extends Service {
 
                 public void onTick(long millisUntilFinished) {
                     int prog = (int) (MAX_TIME - millisUntilFinished);
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    try {
                         mCBuilder.setProgress((int) MAX_TIME, prog, false);
-                        notificationManagerCompat.notify(1, mCBuilder.build());
-                    } else {
-                        mCBuilder.setProgress((int) MAX_TIME, prog, false);
-                        notificationManagerCompat.notify(1, mCBuilder.build());
-                    }
-
+                        if (notificationManagerCompat != null) {
+                            notificationManagerCompat.notify(1, mCBuilder.build());
+                        }
+                    } catch (Exception ignored) {}
                 }
 
                 public void onFinish() {
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    try {
                         mCBuilder.setProgress(0, 0, true);
-                        notificationManagerCompat.notify(1, mCBuilder.build());
-                    } else {
-                        mCBuilder.setProgress(0, 0, true);
-                        notificationManagerCompat.notify(1, mCBuilder.build());
-                    }
+                        if (notificationManagerCompat != null) {
+                            notificationManagerCompat.notify(1, mCBuilder.build());
+                        }
+                    } catch (Exception ignored) {}
                     clearLoc();
                 }
             };
@@ -227,7 +258,6 @@ public class StoreLoc extends Service {
         }
 
         grabLocationCount = 0;
-
 
         return super.onStartCommand(intent, flags, startId);
     }
@@ -249,7 +279,6 @@ public class StoreLoc extends Service {
             createNotificationChannel();
         }
 
-
         Intent notificationIntent = new Intent(this, main.class);
         PendingIntent contentIntent = PendingIntent.getActivity(
                 this, 0, notificationIntent, PendingIntent.FLAG_IMMUTABLE);
@@ -261,24 +290,28 @@ public class StoreLoc extends Service {
                     .setContentIntent(contentIntent)
                     .setSmallIcon(ic_launcher)
                     .setCategory(Notification.CATEGORY_SERVICE)
-                    .setContentText(car)
+                    .setContentText(car != null ? car : "")
                     .setProgress((int) MAX_TIME, 0, false)
                     .setChannelId(A2DP_STORLOC);
             not = mCBuilder.build();
-            notificationManagerCompat.notify(1, not);
-            //Toast.makeText(application, "Test off " + car + " " +not.getChannelId(), Toast.LENGTH_LONG).show();
         } else {
             mCBuilder = new NotificationCompat.Builder(application, A2DP_STORLOC)
                     .setContentTitle(getString(R.string.storing_location))
                     .setContentIntent(contentIntent)
                     .setSmallIcon(ic_launcher)
-                    .setContentText(car)
+                    .setContentText(car != null ? car : "")
                     .setProgress((int) MAX_TIME, 0, false);
             not = mCBuilder.build();
-            notificationManagerCompat.notify(1, not);
         }
-        this.startForeground(1, not);
-
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                this.startForeground(1, not, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            } else {
+                this.startForeground(1, not);
+            }
+        } catch (Exception e) {
+            Log.e(LOG_TAG, "startForeground error in StoreLoc onCreate: " + e.getMessage());
+        }
     }
 
 
@@ -287,6 +320,11 @@ public class StoreLoc extends Service {
      */
     @Override
     public void onDestroy() {
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try {
+                wakeLock.release();
+            } catch (Exception ignored) {}
+        }
         this.DB.getDb().close();
         this.stopForeground(true);
         if (locationListener != null) {
@@ -315,6 +353,11 @@ public class StoreLoc extends Service {
      */
     @Override
     protected void finalize() throws Throwable {
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try {
+                wakeLock.release();
+            } catch (Exception ignored) {}
+        }
         this.DB.getDb().close();
         this.stopForeground(true);
         notificationManagerCompat.cancelAll();
@@ -382,26 +425,23 @@ public class StoreLoc extends Service {
                     l2 = lm.getLastKnownLocation(providers.get(i));
 
                     if (l2 != null) {
-                        if (l2.hasAccuracy()) // if we have accuracy, capture
-                        // the best
-                        {
+                        if (l2.hasAccuracy()) {
                             float acc = l2.getAccuracy();
                             if (acc < oldacc) {
                                 l3 = l2; // the sample with the best accuracy
+                                l3store = l3;
                                 oldacc = acc;
                             }
                             if ((acc < bestacc)
                                     && (l2.getTime() > (dtime - MAX_TIME))) {
-                                l4 = l2; // the best sample since MAX_TIME before
-                                // disconnect
+                                l4 = l2; // the best sample since MAX_TIME before disconnect
+                                l4store = l4;
                                 bestacc = acc;
                             }
-
                         }
                         olddt = deltat;
                         deltat = System.currentTimeMillis() - l2.getTime();
-                        if (deltat < olddt) // get the most recent update
-                        {
+                        if (deltat < olddt) {
                             l = l2;
                             lstore = l;
                         }
@@ -507,8 +547,18 @@ public class StoreLoc extends Service {
     // Define a listener that responds to location updates
     LocationListener locationListener = new LocationListener() {
         public void onLocationChanged(Location location) {
-            // Called when a new location is found by the gps location
-            // provider.
+            if (location != null) {
+                l = location;
+                lstore = location;
+                if (l3 == null || (location.hasAccuracy() && location.getAccuracy() <= l3.getAccuracy())) {
+                    l3 = location;
+                    l3store = location;
+                }
+                if (l4 == null || (location.hasAccuracy() && location.getAccuracy() <= l4.getAccuracy())) {
+                    l4 = location;
+                    l4store = location;
+                }
+            }
             grabGPS();
         }
 
@@ -519,24 +569,35 @@ public class StoreLoc extends Service {
         }
 
         public void onStatusChanged(String provider, int status, Bundle extras) {
-            // TODO Auto-generated method stub
-
         }
     };
 
     // kills the location listener and writes the location file
     private void clearLoc() {
-        if (ActivityCompat.checkSelfPermission(application, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED && ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            // TODO: Consider calling
-            //    ActivityCompat#requestPermissions
-            // here to request the missing permissions, and then overriding
-            //   public void onRequestPermissionsResult(int requestCode, String[] permissions,
-            //                                          int[] grantResults)
-            // to handle the case where the user grants the permission. See the documentation
-            // for ActivityCompat#requestPermissions for more details.
-            return;
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try {
+                wakeLock.release();
+            } catch (Exception ignored) {}
         }
-        locationManager.removeUpdates(locationListener);
+
+        if (locationManager != null && locationListener != null) {
+            try {
+                locationManager.removeUpdates(locationListener);
+            } catch (Exception e) {
+                Log.e(LOG_TAG, "Error removing location updates: " + e.getMessage());
+            }
+        }
+
+        // Final location grab before saving
+        grabGPS();
+
+        if (l4store == null) {
+            if (l3store != null) {
+                l4store = l3store;
+            } else if (lstore != null) {
+                l4store = lstore;
+            }
+        }
 
         //String car = "My Car";
         DecimalFormat df = new DecimalFormat("#.#");
@@ -688,27 +749,36 @@ public class StoreLoc extends Service {
             if (!gpsEnabled)
                 temp += "<br>GPS was not enabled";
 
-            if (local) {
-                FileOutputStream fos = openFileOutput(file.getName(),
-                        Context.MODE_PRIVATE);
-                fos.write(temp.getBytes());
-                fos.close();
-            } else {
-                FileOutputStream fos = new FileOutputStream(file);
-                fos.write(temp.getBytes());
-                fos.close();
+            boolean written = false;
+            if (!local) {
+                try {
+                    FileOutputStream fos = new FileOutputStream(file);
+                    fos.write(temp.getBytes());
+                    fos.close();
+                    written = true;
+                } catch (Exception e) {
+                    Log.w(LOG_TAG, "External storage write failed, falling back to internal storage: " + e.getMessage());
+                }
             }
 
-        } catch (FileNotFoundException e) {
-            Toast.makeText(application, "FileNotFound", Toast.LENGTH_LONG)
-                    .show();
+            if (!written) {
+                try {
+                    FileOutputStream fos = openFileOutput(file.getName(), Context.MODE_PRIVATE);
+                    fos.write(temp.getBytes());
+                    fos.close();
+                    written = true;
+                } catch (Exception e) {
+                    Log.e(LOG_TAG, "Internal storage write failed: " + e.getMessage());
+                }
+            }
+
+            if (toasts) {
+                Toast.makeText(application, "Location saved for " + car, Toast.LENGTH_LONG).show();
+            }
+
+        } catch (Exception e) {
             e.printStackTrace();
-            Log.e(LOG_TAG, "Error " + e.getMessage());
-        } catch (IOException e) {
-            Toast.makeText(application, "IOException", Toast.LENGTH_LONG)
-                    .show();
-            e.printStackTrace();
-            Log.e(LOG_TAG, "Error " + e.getMessage());
+            Log.e(LOG_TAG, "Error saving location file: " + e.getMessage());
         }
 
         // make sure we store a location for the widget and button
@@ -723,16 +793,16 @@ public class StoreLoc extends Service {
             if (mlocation != null) {
                 locTime = DateUtils.formatDateTime(application, mlocation.getTime(),
                         formatFlags);
+                String accStr = mlocation.hasAccuracy() ? (" acc=" + df.format(mlocation.getAccuracy())) : "";
                 String urlStr;
                 try {
                     urlStr = URLEncoder.encode(
-                            mlocation.getLatitude() + "," + l3.getLongitude() + "(" + car
-                                    + " " + locTime + " acc="
-                                    + df.format(l3.getAccuracy()) + ")", "UTF-8");
-                } catch (UnsupportedEncodingException e1) {
+                            mlocation.getLatitude() + "," + mlocation.getLongitude() + "(" + car
+                                    + " " + locTime + accStr + ")", "UTF-8");
+                } catch (Exception e1) {
                     urlStr = (mlocation.getLatitude() + ","
                             + mlocation.getLongitude() + "(" + car + " " + locTime
-                            + " acc=" + df.format(l3.getAccuracy()) + ")");
+                            + accStr + ")");
                     e1.printStackTrace();
                 }
                 try {
@@ -742,16 +812,9 @@ public class StoreLoc extends Service {
                     fos.write(temp.getBytes());
                     fos.close();
                     grabLocationCount++; // count stored locations
-                    // Toast.makeText(a2dp.Vol.service.this, temp,
-                    // Toast.LENGTH_LONG).show();
-                } catch (FileNotFoundException e) {
-                    Toast.makeText(application, "FileNotFound", Toast.LENGTH_LONG)
-                            .show();
+                } catch (Exception e) {
                     e.printStackTrace();
-                } catch (IOException e) {
-                    Toast.makeText(application, "IOException", Toast.LENGTH_LONG)
-                            .show();
-                    e.printStackTrace();
+                    Log.e(LOG_TAG, "Error saving My_Last_Location: " + e.getMessage());
                 }
             }
         }
@@ -778,51 +841,46 @@ public class StoreLoc extends Service {
     }
 
     private void registerListeners() {
-        // start location provider GPS
-        // Register the listener with the Location Manager to
-        // receive location updates
+        boolean hasFine = ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarse = ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
 
-        if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-            if (ActivityCompat.checkSelfPermission(application, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED && ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                // TODO: Consider calling
-                //    ActivityCompat#requestPermissions
-                // here to request the missing permissions, and then overriding
-                //   public void onRequestPermissionsResult(int requestCode, String[] permissions,
-                //                                          int[] grantResults)
-                // to handle the case where the user grants the permission. See the documentation
-                // for ActivityCompat#requestPermissions for more details.
-                return;
-            }
-            locationManager.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER, 0, 0, locationListener);
-            gpsEnabled = true;
-        } else
-            gpsEnabled = false;
-        if (useNet
-                && locationManager
-                .isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-            locationManager.requestLocationUpdates(
-                    LocationManager.NETWORK_PROVIDER, 0, 0, locationListener);
-        }
-        if (usePass
-                && locationManager
-                .isProviderEnabled(LocationManager.PASSIVE_PROVIDER)) {
-            if (ActivityCompat.checkSelfPermission(application, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED && ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                // TODO: Consider calling
-                //    ActivityCompat#requestPermissions
-                // here to request the missing permissions, and then overriding
-                //   public void onRequestPermissionsResult(int requestCode, String[] permissions,
-                //                                          int[] grantResults)
-                // to handle the case where the user grants the permission. See the documentation
-                // for ActivityCompat#requestPermissions for more details.
-                return;
-            }
-            locationManager.requestLocationUpdates(
-                    LocationManager.PASSIVE_PROVIDER, 0, 0, locationListener);
-        } else {
-            usePass = false;
+        if (!hasFine && !hasCoarse) {
+            Log.e(LOG_TAG, "No location permissions granted for StoreLoc service");
+            return;
         }
 
+        try {
+            if (hasFine && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                locationManager.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER, 0, 0, locationListener);
+                gpsEnabled = true;
+            } else {
+                gpsEnabled = false;
+            }
+
+            if (useNet && locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                locationManager.requestLocationUpdates(
+                        LocationManager.NETWORK_PROVIDER, 0, 0, locationListener);
+            }
+
+            if (usePass && hasFine && locationManager.isProviderEnabled(LocationManager.PASSIVE_PROVIDER)) {
+                locationManager.requestLocationUpdates(
+                        LocationManager.PASSIVE_PROVIDER, 0, 0, locationListener);
+            } else {
+                usePass = false;
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    if (locationManager.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
+                        locationManager.requestLocationUpdates(
+                                LocationManager.FUSED_PROVIDER, 0, 0, locationListener);
+                    }
+                } catch (Exception ignored) {}
+            }
+        } catch (SecurityException se) {
+            Log.e(LOG_TAG, "SecurityException registering location listeners: " + se.getMessage());
+        }
     }
 
     private void createNotificationChannel() {

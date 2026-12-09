@@ -176,6 +176,7 @@
     <string name="askLocation">Die App benötigt Zugriff auf die GPS-Positionsdaten um die aktuelle Position bei Verbindungstrennung zu bestimmen.</string>
     <string name="askSms">Die App muss auf die SMS-Nachrichten zugreifen können um diese vorzulesen.</string>
     <string name="askContacts">Die App benötigt Zugriff auf die Telefonkontakte um beim Vorlesen von SMS-Nachrichten auch den Namen ausgeben zu können.</string>
+    <string name="askNotification">Die App benötigt die Benachrichtigungsberechtigung, um den Dienststatus und die Steuerung anzuzeigen.</string>
     <string name="askSetPerm">Erlaube Zugriff</string>
     <string name="pushBtNamesButtonText">Übergebe BT Namen an Android</string>
     <string name="background_channel_name">A2DP Hintergrund</string>

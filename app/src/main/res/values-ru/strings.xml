@@ -132,6 +132,7 @@
     <string name="askLocation">Приложению нужен доступ к местоположению для сохранения места дисконнекта.</string>
     <string name="askSms">Приложению нужен доступ к СМС для проверки чтения сообщений.</string>
     <string name="askContacts">Приложению нужен доступ к контактам для определения отправителя сообщений.</string>
+    <string name="askNotification">Разрешение на отправку уведомлений необходимо для отображения статуса службы и элементов управления.</string>
     <string name="askSetPerm">Установить разрешение</string>
     <string name="pushBtNamesButtonText">Пуш BT имён на Android</string>
     <string name="background_channel_name">A2DP фон</string>

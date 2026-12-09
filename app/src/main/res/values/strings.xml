@@ -176,6 +176,7 @@
     <string name="askLocation">The app needs to access location data to stoere location when device disconnects.</string>
     <string name="askSms">The app needs to read SMS (text messages) to use the test message reading feature.</string>
     <string name="askContacts">The app needs access to your contects to tell who messages are from when reading messages.</string>
+    <string name="askNotification">Notification permission is needed to show service status and controls.</string>
     <string name="askSetPerm">Set Permission</string>
     <string name="pushBtNamesButtonText">Push BT Names to Android</string>
     <string name="background_channel_name">A2DP Background</string>

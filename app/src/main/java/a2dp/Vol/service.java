@@ -30,6 +30,7 @@ import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.location.LocationManager;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
@@ -778,6 +779,7 @@ public class service extends Service implements OnAudioFocusChangeListener {
             } while (!done);
         }
         getConnects();
+        updateNot();
         if (connects <= 1) {
             //getOldvol();
             getOldPvol();
@@ -808,7 +810,7 @@ public class service extends Service implements OnAudioFocusChangeListener {
 
 
         if (toasts)
-            Toast.makeText(application, bt2.toString(), Toast.LENGTH_LONG)
+            Toast.makeText(application, getString(R.string.connectedTo) + " " + bt2.toString(), Toast.LENGTH_LONG)
                     .show();
 
         // If we defined an app to auto-start then run it on connect if not in
@@ -1047,6 +1049,10 @@ public class service extends Service implements OnAudioFocusChangeListener {
 
     protected void DoDisconnected(btDevice bt2) {
 
+        if (toasts && bt2 != null) {
+            Toast.makeText(application, getString(R.string.Disconnecting) + ": " + bt2.toString(), Toast.LENGTH_LONG).show();
+        }
+
         int SavVol = am2.getStreamVolume(AudioManager.STREAM_MUSIC);
 
         if (bt2.hasIntent()) {
@@ -1092,19 +1098,26 @@ public class service extends Service implements OnAudioFocusChangeListener {
         }
 
         // start the location capture service
-        if (bt2 != null && bt2.isGetLoc() && !isMyServiceRunning(StoreLoc.class)) {
+        if (bt2 != null && bt2.isGetLoc()) {
             Intent dolock = new Intent(a2dp.Vol.service.this, StoreLoc.class);
             dolock.putExtra("device", bt2.getMac());
             try {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                     startService(dolock);
                 } else {
-                    startForegroundService(dolock);
+                    try {
+                        startForegroundService(dolock);
+                    } catch (Exception e1) {
+                        Log.w(LOG_TAG, "startForegroundService failed for StoreLoc, falling back to startService: " + e1.getMessage());
+                        try {
+                            startService(dolock);
+                        } catch (Exception e2) {
+                            Log.e(LOG_TAG, "Failed to start StoreLoc service: " + e2.getMessage());
+                        }
+                    }
                 }
 
-                //update the notification when done storing. I could do this better by passing intent
-                // from storloc
-                //Update notification 2s after location capture done
+                //update the notification when done storing
                 Long timeout = Long.valueOf(preferences.getString("gpsTime", "15000")) + 2000;
                 CountDownTimer not_update = new CountDownTimer(timeout, 10000) {
                     @Override
@@ -1114,7 +1127,11 @@ public class service extends Service implements OnAudioFocusChangeListener {
 
                     @Override
                     public void onFinish() {
-                        notificationManagerCompat.cancel(3);
+                        if (notificationManagerCompat != null) {
+                            try {
+                                notificationManagerCompat.cancel(3);
+                            } catch (Exception ignored) {}
+                        }
                         updateNot();
                     }
                 };
@@ -1122,8 +1139,8 @@ public class service extends Service implements OnAudioFocusChangeListener {
                 not_update.start();
 
             } catch (Exception e) {
-                // TODO Auto-generated catch block
                 e.printStackTrace();
+                Log.e(LOG_TAG, "Error starting location capture: " + e.getMessage());
             }
         }
 
@@ -1139,6 +1156,7 @@ public class service extends Service implements OnAudioFocusChangeListener {
                         btdConn[k] = null;
 
         getConnects();
+        updateNot();
 
         if ((bt2 != null && bt2.isSetV()))
             if (mvolsLeft < 1)
@@ -1495,8 +1513,9 @@ public class service extends Service implements OnAudioFocusChangeListener {
                         .setCategory(Notification.CATEGORY_SERVICE)
                         .setContentText(temp)
                         .setChannelId(A2DP_FOREGROUND).build();
-                notificationManagerCompat.notify(1, not);
-                //Toast.makeText(application, "Test on " + car + " " +not.getChannelId(), Toast.LENGTH_LONG).show();
+                try {
+                    notificationManagerCompat.notify(1, not);
+                } catch (Exception ignored) {}
             } else {
                 not = new NotificationCompat.Builder(application, LAUNCHER_APPS_SERVICE)
                         .setContentTitle(
@@ -1506,13 +1525,26 @@ public class service extends Service implements OnAudioFocusChangeListener {
                         .setContentText(temp)
                         .setPriority(Notification.PRIORITY_LOW)
                         .build();
-                notificationManagerCompat.notify(1, not);
+                try {
+                    notificationManagerCompat.notify(1, not);
+                } catch (Exception ignored) {}
             }
 
-            this.startForeground(1, not);
-            //Toast.makeText(application, "Test on " + car, Toast.LENGTH_LONG).show();
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    this.startForeground(1, not, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+                } else {
+                    this.startForeground(1, not);
+                }
+            } catch (Exception e) {
+                Log.e(LOG_TAG, "startForeground error in updateNot: " + e.getMessage());
+            }
         } else {
-            if (mNotificationManager != null) mNotificationManager.cancel(1);
+            if (mNotificationManager != null) {
+                try {
+                    mNotificationManager.cancel(1);
+                } catch (Exception ignored) {}
+            }
 
             if (notify_pref.equalsIgnoreCase("always") || Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 
@@ -1529,8 +1561,9 @@ public class service extends Service implements OnAudioFocusChangeListener {
                             .setCategory(Notification.CATEGORY_SERVICE)
                             .setContentText(str)
                             .setChannelId(A2DP_BACKGROUND).build();
-                    notificationManagerCompat.notify(1, not);
-                    //Toast.makeText(application, "Test off " + car + " " +not.getChannelId(), Toast.LENGTH_LONG).show();
+                    try {
+                        notificationManagerCompat.notify(1, not);
+                    } catch (Exception ignored) {}
                 } else {
                     not = new NotificationCompat.Builder(application, LAUNCHER_APPS_SERVICE)
                             .setContentTitle(
@@ -1540,11 +1573,20 @@ public class service extends Service implements OnAudioFocusChangeListener {
                             .setContentText(str)
                             .setPriority(Notification.PRIORITY_MIN)
                             .build();
-                    notificationManagerCompat.notify(1, not);
+                    try {
+                        notificationManagerCompat.notify(1, not);
+                    } catch (Exception ignored) {}
                 }
 
-
-                this.startForeground(1, not);
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        this.startForeground(1, not, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+                    } else {
+                        this.startForeground(1, not);
+                    }
+                } catch (Exception e) {
+                    Log.e(LOG_TAG, "startForeground error in updateNot: " + e.getMessage());
+                }
 
             }
         }

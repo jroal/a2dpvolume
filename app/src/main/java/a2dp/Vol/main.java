@@ -99,6 +99,7 @@ public class main extends androidx.appcompat.app.AppCompatActivity {
     private final int PERMISSION_STORAGE = 5;
 
     private final int PERMISSION_BLUETOOTH = 7;
+    private final int PERMISSION_NOTIFICATION = 8;
     Resources res;
 
     @Override
@@ -349,18 +350,16 @@ public class main extends androidx.appcompat.app.AppCompatActivity {
                 if (vec.isEmpty())
                     return true;
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ActivityCompat.checkSelfPermission(a2dp.Vol.main.this, BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                        requestPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT);
-
-                    return true; // <--- Fails here, returns false, and does not show the dialog or any log
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ActivityCompat.checkSelfPermission(a2dp.Vol.main.this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                    check_permissions(PERMISSION_BLUETOOTH);
+                    return true;
                 }
                 BluetoothAdapter mBTA = BluetoothAdapter.getDefaultAdapter();
 
-                btDevice bt = new btDevice();
-                bt = vec.get(position);
+                final btDevice bt = vec.get(position);
                 BluetoothDevice btd = null;
                 if (mBTA != null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ActivityCompat.checkSelfPermission(a2dp.Vol.main.this, BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ActivityCompat.checkSelfPermission(a2dp.Vol.main.this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                         return true;
                     }
                     Set<BluetoothDevice> pairedDevices = mBTA
@@ -409,10 +408,23 @@ public class main extends androidx.appcompat.app.AppCompatActivity {
                                                 int which) {
                                 File exportDir = new File(a2dpDir);
 
-                                if (!exportDir.exists())
-                                    return;
-                                
                                 File locFile = new File(exportDir, car.replaceAll(" ", "_") + ".html");
+                                if (!locFile.exists()) {
+                                    locFile = new File(getFilesDir(), car.replaceAll(" ", "_") + ".html");
+                                }
+                                if (!locFile.exists() && bt.getDesc2() != null) {
+                                    locFile = new File(exportDir, bt.getDesc2().replaceAll(" ", "_") + ".html");
+                                }
+                                if (!locFile.exists() && bt.getDesc2() != null) {
+                                    locFile = new File(getFilesDir(), bt.getDesc2().replaceAll(" ", "_") + ".html");
+                                }
+                                if (!locFile.exists() && bt.getDesc1() != null) {
+                                    locFile = new File(exportDir, bt.getDesc1().replaceAll(" ", "_") + ".html");
+                                }
+                                if (!locFile.exists() && bt.getDesc1() != null) {
+                                    locFile = new File(getFilesDir(), bt.getDesc1().replaceAll(" ", "_") + ".html");
+                                }
+
                                 if (!locFile.exists()) {
                                     Toast.makeText(application, R.string.NoData, Toast.LENGTH_LONG).show();
                                     return;
@@ -592,11 +604,15 @@ public class main extends androidx.appcompat.app.AppCompatActivity {
     private int permission_scan() {
 
         int ret = 0;
-        if (!preferences.getBoolean("LocationPermission", false)) ret = 2;
+        if (!preferences.getBoolean("LocationPermission", false)) ret = PERMISSION_LOCATION;
 
-        if (!preferences.getBoolean("PhonePermission", false)) ret = 3;
+        if (!preferences.getBoolean("PhonePermission", false)) ret = PERMISSION_PHONE;
 
-        if (!preferences.getBoolean("StoragePermission", false)) ret = 5;
+        if (!preferences.getBoolean("StoragePermission", false)) ret = PERMISSION_STORAGE;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !preferences.getBoolean("BluetoothPermission", false)) ret = PERMISSION_BLUETOOTH;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !preferences.getBoolean("NotificationPermission", false)) ret = PERMISSION_NOTIFICATION;
 
         return ret;
     }
@@ -608,27 +624,32 @@ public class main extends androidx.appcompat.app.AppCompatActivity {
         switch (perm) {
 
             case PERMISSION_LOCATION:
-                if (ContextCompat.checkSelfPermission(application,
-                        Manifest.permission.ACCESS_FINE_LOCATION)
-                        != PackageManager.PERMISSION_GRANTED) {
+                boolean hasFine = ContextCompat.checkSelfPermission(application, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                boolean hasCoarse = ContextCompat.checkSelfPermission(application, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
 
-                    // Should we show an explanation?
-                    if (ActivityCompat.shouldShowRequestPermissionRationale(this,
-                            Manifest.permission.ACCESS_FINE_LOCATION)) {
+                if (!hasFine && !hasCoarse) {
+                    if (ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_FINE_LOCATION)) {
                         askPermission(R.string.askLocation, PERMISSION_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION);
-                        // Show an explanation to the user *asynchronously* -- don't block
-                        // this thread waiting for the user's response! After the user
-                        // sees the explanation, try again to request the permission.
-
                     } else {
-
-                        // No explanation needed, we can request the permission.
-
                         ActivityCompat.requestPermissions(this,
-                                new String[]{Manifest.permission.ACCESS_FINE_LOCATION},
+                                new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION},
                                 PERMISSION_LOCATION);
-
                     }
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        ContextCompat.checkSelfPermission(application, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    if (ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+                        askPermission(R.string.askLocation, PERMISSION_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION);
+                    } else {
+                        ActivityCompat.requestPermissions(this,
+                                new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION},
+                                PERMISSION_LOCATION);
+                    }
+                } else {
+                    SharedPreferences.Editor editor = preferences.edit();
+                    editor.putBoolean("LocationPermission", true);
+                    editor.apply();
+                    int ps = permission_scan();
+                    if (ps > 0 && ps != perm) check_permissions(ps);
                 }
                 break;
 
@@ -655,6 +676,12 @@ public class main extends androidx.appcompat.app.AppCompatActivity {
                                 PERMISSION_PHONE);
 
                     }
+                } else {
+                    SharedPreferences.Editor editor = preferences.edit();
+                    editor.putBoolean("PhonePermission", true);
+                    editor.apply();
+                    int ps = permission_scan();
+                    if (ps > 0 && ps != perm) check_permissions(ps);
                 }
                 break;
 
@@ -680,6 +707,12 @@ public class main extends androidx.appcompat.app.AppCompatActivity {
                                 PERMISSION_STORAGE);
 
                     }
+                } else {
+                    SharedPreferences.Editor editor = preferences.edit();
+                    editor.putBoolean("StoragePermission", true);
+                    editor.apply();
+                    int ps = permission_scan();
+                    if (ps > 0 && ps != perm) check_permissions(ps);
                 }
                 break;
 
@@ -704,6 +737,37 @@ public class main extends androidx.appcompat.app.AppCompatActivity {
                                 new String[]{BLUETOOTH_CONNECT},
                                 PERMISSION_BLUETOOTH);
 
+                    }
+                } else {
+                    SharedPreferences.Editor editor = preferences.edit();
+                    editor.putBoolean("BluetoothPermission", true);
+                    editor.apply();
+                    int ps = permission_scan();
+                    if (ps > 0 && ps != perm) check_permissions(ps);
+                }
+                break;
+
+            case PERMISSION_NOTIFICATION:
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    if (ContextCompat.checkSelfPermission(application,
+                            Manifest.permission.POST_NOTIFICATIONS)
+                            != PackageManager.PERMISSION_GRANTED) {
+
+                        if (ActivityCompat.shouldShowRequestPermissionRationale(this,
+                                Manifest.permission.POST_NOTIFICATIONS)) {
+                            askPermission(R.string.askNotification, PERMISSION_NOTIFICATION, Manifest.permission.POST_NOTIFICATIONS);
+                        } else {
+                            ActivityCompat.requestPermissions(this,
+                                    new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                                    PERMISSION_NOTIFICATION);
+                        }
+
+                    } else {
+                        SharedPreferences.Editor editor = preferences.edit();
+                        editor.putBoolean("NotificationPermission", true);
+                        editor.apply();
+                        int ps = permission_scan();
+                        if (ps > 0 && ps != perm) check_permissions(ps);
                     }
                 }
                 break;
@@ -732,12 +796,25 @@ public class main extends androidx.appcompat.app.AppCompatActivity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         switch (requestCode) {
             case PERMISSION_LOCATION: {
-                if (grantResults.length > 0
-                        && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                    // granted
-                } else {
-                    // denied
+                boolean hasBg = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                        ContextCompat.checkSelfPermission(application, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                boolean requestedBg = false;
+                if (permissions != null) {
+                    for (String p : permissions) {
+                        if (Manifest.permission.ACCESS_BACKGROUND_LOCATION.equals(p)) {
+                            requestedBg = true;
+                            break;
+                        }
+                    }
                 }
+
+                if (!hasBg && !requestedBg && (ContextCompat.checkSelfPermission(application, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        || ContextCompat.checkSelfPermission(application, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED)) {
+                    // We just granted foreground location, now check/request background location
+                    check_permissions(PERMISSION_LOCATION);
+                    return;
+                }
+
                 SharedPreferences.Editor editor = preferences.edit();
                 editor.putBoolean("LocationPermission", true);
                 editor.apply();
@@ -799,6 +876,20 @@ public class main extends androidx.appcompat.app.AppCompatActivity {
                 }
                 SharedPreferences.Editor editor = preferences.edit();
                 editor.putBoolean("BluetoothPermission", true);
+                editor.apply();
+
+                break;
+            }
+
+            case PERMISSION_NOTIFICATION: {
+                if (grantResults.length > 0
+                        && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    // permission was granted
+                } else {
+                    // permission denied
+                }
+                SharedPreferences.Editor editor = preferences.edit();
+                editor.putBoolean("NotificationPermission", true);
                 editor.apply();
 
                 break;

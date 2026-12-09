@@ -176,6 +176,7 @@
     <string name="askLocation">このアプリは、デバイスを切断した位置を保存するために、位置情報へのアクセスが必要です。</string>
     <string name="askSms">このアプリは、テストメッセージ読込機能のために、SMS (テキストメッセージ) を読む必要があります。</string>
     <string name="askContacts">このアプリは、メッセージを読む際に、メッセージの送信元を取得するのに連絡先へのアクセスが必要です。</string>
+    <string name="askNotification">サービスのステータスとコントロールを表示するには通知権限が必要です。</string>
     <string name="askSetPerm">権限設定</string>
     <string name="pushBtNamesButtonText">設定したBluetooth名をAndroidに反映</string>
     <string name="background_channel_name">A2DP バックグラウンド</string>
